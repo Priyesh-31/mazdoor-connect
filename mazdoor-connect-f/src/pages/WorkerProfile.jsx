@@ -5,6 +5,7 @@ import { workersAPI, jobsAPI } from '../api/client.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
 import { useLanguage } from '../context/LanguageContext.jsx'
+import SafetyActions from '../components/SafetyActions.jsx'
 import ContactModal from '../components/ContactModal.jsx'
 
 export default function WorkerProfile() {
@@ -18,9 +19,6 @@ export default function WorkerProfile() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [contactOpen, setContactOpen] = useState(false)
-  const [rating, setRating] = useState(0)
-  const [comment, setComment] = useState('')
-  const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
     async function load() {
@@ -57,25 +55,6 @@ export default function WorkerProfile() {
       showToast(t('sendJobRequest'))
     } catch (err) {
       showToast(err.message)
-    }
-  }
-
-  async function handleReview(e) {
-    e.preventDefault()
-    if (!rating) {
-      showToast('Please select a star rating')
-      return
-    }
-
-    setSubmitting(true)
-    try {
-      showToast(`${t('submitReview')} ⭐`)
-      setRating(0)
-      setComment('')
-    } catch (err) {
-      showToast(err.message)
-    } finally {
-      setSubmitting(false)
     }
   }
 
@@ -177,26 +156,12 @@ export default function WorkerProfile() {
       {user?.role === 'CUSTOMER' && (
         <div className="bg-white rounded-2xl border border-gray-100 p-5">
           <h3 className="font-sora font-bold text-sm text-gray-900 mb-3">{t('leaveReview')}</h3>
-          <form onSubmit={handleReview}>
-            <div className="flex gap-2 mb-3 text-2xl cursor-pointer text-amber-400">
-              {[1, 2, 3, 4, 5].map(i => (
-                <span key={i} onClick={() => setRating(i)}>{i <= rating ? '★' : '☆'}</span>
-              ))}
-            </div>
-            <textarea
-              rows={3}
-              value={comment}
-              onChange={e => setComment(e.target.value)}
-              placeholder="Share your experience with this worker..."
-              className="w-full px-3 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 resize-none outline-none focus:border-orange mb-3"
-            />
-            <button type="submit" disabled={submitting} className="btn-primary text-sm disabled:opacity-60">
-              {submitting ? 'Submitting...' : t('submitReview')}
-            </button>
-          </form>
+          <p className="text-sm text-gray-600 mb-3">Reviews are linked to your completed bookings.</p>
+          <Link to="/dashboard" className="btn-primary">Review a completed booking</Link>
         </div>
       )}
 
+      {user && user.id !== worker.id && <SafetyActions userId={worker.id} />}
       <ContactModal worker={contactOpen ? worker : null} onClose={() => setContactOpen(false)} />
     </div>
   )

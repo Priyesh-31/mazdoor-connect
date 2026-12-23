@@ -106,9 +106,9 @@ export default function Home() {
           </div>
 
           <div className="flex gap-8 justify-center flex-wrap pt-8 border-t border-black/10">
-            <StatItem value={<span data-target="2400">0</span>} label={t('registeredWorkers') || 'Registered Workers'} />
-            <StatItem value={<span data-target="850">0</span>}  label={t('jobsCompleted') || 'Jobs Completed'} />
-            <StatItem value={<span data-target="120">0</span>}  label={t('citiesVillages') || 'Cities & Villages'} />
+            <StatItem value="Pilot" label="Marketplace stage" />
+            <StatItem value="Direct" label="Worker contact" />
+            <StatItem value="Local" label="Community focus" />
             <StatItem value="0%" label={t('middlemanCut')} />
           </div>
         </div>

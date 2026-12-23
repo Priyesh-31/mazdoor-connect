@@ -13,6 +13,8 @@ model User {
   phone     String   @unique
   name      String
   role      Role     @default(WORKER)
+  verifiedAt DateTime?
+  isBlocked Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -20,11 +22,17 @@ model User {
   jobsAsCustomer  Job[]    @relation("CustomerJobs")
   reviewsReceived Review[] @relation("WorkerReviews")
   reviewsGiven    Review[] @relation("CustomerReviews")
+  reportsMade     Report[] @relation("ReporterReports")
+  reportsReceived Report[] @relation("ReportedUserReports")
+  blocksMade      Block[]  @relation("BlockerBlocks")
+  blocksReceived  Block[]  @relation("BlockedUserBlocks")
+  notifications   Notification[]
 }
 
 enum Role {
   WORKER
   CUSTOMER
+  ADMIN
 }
 
 model OTP {
@@ -33,6 +41,7 @@ model OTP {
   code      String
   expiresAt DateTime
   used      Boolean  @default(false)
+  attempts  Int      @default(0)
   createdAt DateTime @default(now())
 
   @@index([phone])
@@ -44,17 +53,30 @@ model WorkerProfile {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   category    String
   location    String
+  latitude    Float?
+  longitude   Float?
   bio         String?
   dailyRate   Int
   experience  Int      @default(0)
   available   Boolean  @default(true)
   photoUrl    String?
+  verificationStatus VerificationStatus @default(PENDING)
   ratingAvg   Float    @default(0)
   reviewCount Int      @default(0)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   jobs Job[] @relation("WorkerJobs")
+
+  @@index([category])
+  @@index([location])
+  @@index([available])
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
 }
 
 model Job {
@@ -93,4 +115,47 @@ model Review {
   customerId String
   customer   User     @relation("CustomerReviews", fields: [customerId], references: [id])
   createdAt  DateTime @default(now())
+}
+
+model Report {
+  id         String   @id @default(cuid())
+  reporterId String
+  reporter   User     @relation("ReporterReports", fields: [reporterId], references: [id])
+  reportedId String
+  reported   User     @relation("ReportedUserReports", fields: [reportedId], references: [id])
+  reason     String
+  status     ReportStatus @default(OPEN)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([reportedId, status])
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+}
+
+model Block {
+  id        String   @id @default(cuid())
+  blockerId String
+  blocker   User     @relation("BlockerBlocks", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("BlockedUserBlocks", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  payload   Json
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId, readAt])
 }

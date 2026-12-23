@@ -1,16 +1,17 @@
 // src/api/client.js
-// One shared API client that prefers the live backend but falls back to a
-// local demo store when the server or database is unavailable.
+// One shared API client that uses the local demo store only when explicitly
+// configured with VITE_USE_BACKEND=false.
 
 import { workers as seedWorkers } from '../data/workers.js'
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
-const USE_BACKEND = import.meta.env.VITE_USE_BACKEND === 'true'
+export const BASE_URL = (import.meta.env.VITE_API_URL?.trim() || 'http://localhost:5000/api').replace(/\/+$/, '')
+export const USE_BACKEND = import.meta.env.VITE_USE_BACKEND !== 'false'
 
 const DEMO_KEYS = {
   users: 'mc_demo_users',
   jobs: 'mc_demo_jobs',
   otps: 'mc_demo_otps',
+  notifications: 'mc_demo_notifications',
 }
 
 function safeJSONParse(value, fallback) {
@@ -48,11 +49,11 @@ function makeInitials(name = '') {
   return initials || 'U'
 }
 
-function normalizeWorkerList(raw = {}) {
+export function normalizeWorkerList(raw = {}) {
   const profile = raw.workerProfile || {}
   const rate = raw.rate ?? raw.dailyRate ?? profile.dailyRate ?? 0
   const rating = raw.rating ?? raw.ratingAvg ?? profile.ratingAvg ?? 0
-  const reviews = raw.reviews ?? raw.reviewCount ?? profile.reviewCount ?? 0
+  const reviews = raw.reviewCount ?? profile.reviewCount ?? (Array.isArray(raw.reviews) ? raw.reviews.length : raw.reviews) ?? 0
 
   return {
     id: String(raw.id),
@@ -62,6 +63,9 @@ function normalizeWorkerList(raw = {}) {
     category: raw.category || profile.category || '',
     location: raw.location || profile.location || '',
     rate: Number(rate) || 0,
+    dailyRate: Number(rate) || 0,
+    distanceKm: raw.distanceKm ?? null,
+    verificationStatus: raw.verificationStatus || profile.verificationStatus,
     available: raw.available ?? profile.available ?? true,
     rating: Number(rating) || 0,
     reviews: Number(reviews) || 0,
@@ -84,7 +88,7 @@ function normalizeWorkerList(raw = {}) {
   }
 }
 
-function normalizeWorkerProfile(raw = {}) {
+export function normalizeWorkerProfile(raw = {}) {
   const base = normalizeWorkerList(raw)
   return {
     ...base,
@@ -136,6 +140,7 @@ function getDemoState() {
     users: readStore(DEMO_KEYS.users, null) || seedDemoUsers(),
     jobs: readStore(DEMO_KEYS.jobs, []),
     otps: readStore(DEMO_KEYS.otps, {}),
+    notifications: readStore(DEMO_KEYS.notifications, []),
   }
 }
 
@@ -143,6 +148,7 @@ function saveDemoState(state) {
   writeStore(DEMO_KEYS.users, state.users)
   writeStore(DEMO_KEYS.jobs, state.jobs)
   writeStore(DEMO_KEYS.otps, state.otps)
+  writeStore(DEMO_KEYS.notifications, state.notifications)
 }
 
 function getStoredUser() {
@@ -174,17 +180,28 @@ function currentToken() {
   return localStorage.getItem('mc_token')
 }
 
+function invalidResponse() {
+  const error = new Error('The server returned an invalid response. Please try again later.')
+  error.code = 'INVALID_RESPONSE'
+  return error
+}
+
+function isWorkerRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && value.id != null
+}
+
 async function request(endpoint, options = {}) {
+  const token = currentToken()
   const config = {
+    ...options,
     headers: {
-      'Content-Type': 'application/json',
-      ...(currentToken() && { Authorization: `Bearer ${currentToken()}` }),
+      ...(options.body && { 'Content-Type': 'application/json' }),
+      ...(token && { Authorization: `Bearer ${token}` }),
       ...options.headers,
     },
-    ...options,
   }
 
-  if (!USE_BACKEND || String(currentToken() || '').startsWith('demo.')) {
+  if (!USE_BACKEND) {
     const fallback = await mockRequest(endpoint, config)
     if (fallback && fallback.error) {
       throw new Error(fallback.error)
@@ -192,23 +209,42 @@ async function request(endpoint, options = {}) {
     return fallback
   }
 
+  const controller = new window.AbortController()
+  const timeout = setTimeout(() => controller.abort(), 15000)
+  let response
+  let text
   try {
-    const response = await fetch(`${BASE_URL}${endpoint}`, config)
-    const text = await response.text()
-    const data = text ? safeJSONParse(text, {}) : {}
-
-    if (!response.ok) {
-      throw new Error(data.error || 'Something went wrong')
+    response = await fetch(`${BASE_URL}${endpoint}`, { ...config, signal: controller.signal })
+    if (response.status === 401 && token && currentToken() === token) {
+      clearSession()
+      window.dispatchEvent(new Event('mc:session-expired'))
     }
-
-    return data
-  } catch {
-    const fallback = await mockRequest(endpoint, config)
-    if (fallback && fallback.error) {
-      throw new Error(fallback.error)
-    }
-    return fallback
+    // Fetch resolves at the headers; the body can still stall or lose connectivity.
+    text = await response.text()
+  } catch (cause) {
+    const timedOut = controller.signal.aborted
+    const error = new Error(timedOut
+      ? 'Request timed out. Please try again.'
+      : 'Unable to reach the server. Check your connection and try again.', { cause })
+    error.code = timedOut ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR'
+    throw error
+  } finally {
+    clearTimeout(timeout)
   }
+  const data = text ? safeJSONParse(text, null) : null
+
+  if (!response.ok) {
+    const fallback = response.status >= 500
+      ? `Server unavailable (${response.status}). Please try again later.`
+      : `Request failed (${response.status}). Please try again.`
+    const error = new Error(typeof data?.error === 'string' && data.error.trim() ? data.error : fallback)
+    error.status = response.status
+    throw error
+  }
+
+  if (response.status === 204) return {}
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalidResponse()
+  return data
 }
 
 async function mockRequest(endpoint, options = {}) {
@@ -220,7 +256,7 @@ async function mockRequest(endpoint, options = {}) {
   if (endpoint === '/auth/send-otp' && method === 'POST') {
     const phone = normalizePhone(body.phone)
     if (phone.length < 10) return buildError('Please enter a valid phone number')
-    const otp = '1234'
+    const otp = '123456'
     state.otps[phone] = otp
     saveDemoState(state)
     return { message: `OTP sent to +91${phone}`, dev_otp: otp }
@@ -228,7 +264,7 @@ async function mockRequest(endpoint, options = {}) {
 
   if (endpoint === '/auth/register/worker' && method === 'POST') {
     const phone = normalizePhone(body.phone)
-    if ((state.otps[phone] || '1234') !== String(body.otp || '')) return buildError('Invalid OTP')
+    if ((state.otps[phone] || '123456') !== String(body.otp || '')) return buildError('Invalid OTP')
     if (state.users.some(user => normalizePhone(user.phone) === phone)) return buildError('This phone number is already registered. Please login.')
 
     const user = {
@@ -259,7 +295,7 @@ async function mockRequest(endpoint, options = {}) {
 
   if (endpoint === '/auth/register/customer' && method === 'POST') {
     const phone = normalizePhone(body.phone)
-    if ((state.otps[phone] || '1234') !== String(body.otp || '')) return buildError('Invalid OTP')
+    if ((state.otps[phone] || '123456') !== String(body.otp || '')) return buildError('Invalid OTP')
     if (state.users.some(user => normalizePhone(user.phone) === phone)) return buildError('Phone already registered. Please login.')
 
     const user = {
@@ -278,7 +314,7 @@ async function mockRequest(endpoint, options = {}) {
 
   if (endpoint === '/auth/login' && method === 'POST') {
     const phone = normalizePhone(body.phone)
-    if ((state.otps[phone] || '1234') !== String(body.otp || '')) return buildError('Invalid OTP')
+    if ((state.otps[phone] || '123456') !== String(body.otp || '')) return buildError('Invalid OTP')
     const user = state.users.find(entry => normalizePhone(entry.phone) === phone)
     if (!user) return buildError('Phone not registered. Please sign up first.')
 
@@ -371,7 +407,7 @@ async function mockRequest(endpoint, options = {}) {
     const user = state.users.find(entry => String(entry.id) === String(sessionUser.id))
     if (!user) return buildError('Worker not found.')
 
-    user.workerProfile.available = !user.workerProfile.available
+    user.workerProfile.available = body.available
     saveDemoState(state)
     setDemoSession(currentToken() || `demo.${makeId('token')}`, user)
     return {
@@ -469,6 +505,33 @@ async function mockRequest(endpoint, options = {}) {
     return { message: 'Review submitted. Thank you!', review }
   }
 
+  if (endpoint === '/notifications' && method === 'GET') {
+    if (!sessionUser) return buildError('No token provided. Please login.')
+    return {
+      notifications: state.notifications.filter(notification => String(notification.userId) === String(sessionUser.id)),
+    }
+  }
+
+  if (endpoint === '/notifications/read-all' && method === 'PATCH') {
+    if (!sessionUser) return buildError('No token provided. Please login.')
+    const notifications = state.notifications.filter(notification => String(notification.userId) === String(sessionUser.id) && !notification.readAt)
+    notifications.forEach(notification => { notification.readAt = new Date().toISOString() })
+    saveDemoState(state)
+    return { updatedCount: notifications.length }
+  }
+
+  if (endpoint.startsWith('/notifications/') && endpoint.endsWith('/read') && method === 'PATCH') {
+    if (!sessionUser) return buildError('No token provided. Please login.')
+    const notificationId = endpoint.split('/')[2]
+    const notification = state.notifications.find(entry =>
+      String(entry.id) === String(notificationId) && String(entry.userId) === String(sessionUser.id)
+    )
+    if (!notification) return buildError('Notification not found.')
+    notification.readAt = new Date().toISOString()
+    saveDemoState(state)
+    return { notification }
+  }
+
   return buildError('Demo API route not supported yet.')
 }
 
@@ -516,17 +579,17 @@ export const workersAPI = {
     const params = new URLSearchParams(
       Object.fromEntries(Object.entries(filters).filter(([, v]) => v != null && v !== ''))
     )
-    return request(`/workers?${params}`).then(res => ({
-      ...res,
-      workers: (res.workers || []).map(normalizeWorkerList),
-    }))
+    return request(`/workers?${params}`).then(res => {
+      if (!Array.isArray(res.workers) || !res.workers.every(isWorkerRecord)) throw invalidResponse()
+      return { ...res, workers: res.workers.map(normalizeWorkerList) }
+    })
   },
 
   // Get one worker by ID
-  getById: (id) => request(`/workers/${id}`).then(res => ({
-    ...res,
-    worker: normalizeWorkerProfile(res.worker),
-  })),
+  getById: (id) => request(`/workers/${id}`).then(res => {
+    if (!isWorkerRecord(res.worker)) throw invalidResponse()
+    return { ...res, worker: normalizeWorkerProfile(res.worker) }
+  }),
 
   // Update own worker profile
   updateProfile: (data) =>
@@ -536,8 +599,8 @@ export const workersAPI = {
     }),
 
   // Toggle availability on/off
-  toggleAvailability: () =>
-    request('/workers/availability', { method: 'PATCH' }),
+  toggleAvailability: (available) =>
+    request('/workers/availability', { method: 'PATCH', body: JSON.stringify({ available }) }),
 }
 
 // ── Jobs API ──────────────────────────────────────────────
@@ -568,6 +631,12 @@ export const jobsAPI = {
     }),
 }
 
+export const notificationsAPI = {
+  getAll: () => request('/notifications'),
+  markRead: (id) => request(`/notifications/${id}/read`, { method: 'PATCH' }),
+  markAllRead: () => request('/notifications/read-all', { method: 'PATCH' }),
+}
+
 // ── Auth helpers ──────────────────────────────────────────
 // Save token and user after login/register
 export function saveSession(token, user) {
@@ -584,10 +653,21 @@ export function clearSession() {
 // Read the saved user (avoids an API call on page refresh)
 export function getSavedUser() {
   const raw = localStorage.getItem('mc_user')
-  return raw ? JSON.parse(raw) : null
+  return safeJSONParse(raw, null)
 }
 
 // Check if user is logged in
 export function isLoggedIn() {
   return !!localStorage.getItem('mc_token')
+}
+
+export const safetyAPI = {
+  report: (userId, reason) => request('/safety/reports', { method: 'POST', body: JSON.stringify({ userId, reason }) }),
+  block: id => request('/safety/blocks/' + id, { method: 'POST' }),
+  unblock: id => request('/safety/blocks/' + id, { method: 'DELETE' }),
+  blocks: () => request('/safety/blocks'),
+  reports: () => request('/safety/admin/reports'),
+  resolve: (id, status) => request('/safety/admin/reports/' + id, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  workers: () => request('/safety/admin/workers'),
+  verify: (id, status) => request('/safety/admin/workers/' + id + '/verification', { method: 'PATCH', body: JSON.stringify({ status }) }),
 }

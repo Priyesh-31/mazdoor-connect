@@ -1,0 +1,16 @@
+# Local credentials, hosting metadata and generated output
+.env
+.env.*
+!.env.example
+.vercel/
+node_modules/
+dist/
+coverage/
+*.log
+
+# Retain migration experiments locally; deploy only prisma/migrations.
+mazdoor-backend/prisma/*_backup/
+mazdoor-backend/prisma/migration-archive/
+mazdoor-backend/prisma/review/
+mazdoor-backend/prisma/schema.baseline.prisma
+mazdoor-backend/prisma/schema.new.prisma

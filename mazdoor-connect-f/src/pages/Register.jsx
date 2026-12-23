@@ -1,9 +1,10 @@
 // src/pages/Register.jsx
 // Full flow: enter phone → get OTP → login or create account.
-// Uses the live backend when available and a local demo store when it is not.
+// Uses the local demo store only when VITE_USE_BACKEND is explicitly disabled.
 
+import LocationPicker from '../components/LocationPicker.jsx'
 import { useState } from 'react'
-import { useNavigate, Navigate } from 'react-router-dom'
+import { useNavigate, Navigate, useSearchParams } from 'react-router-dom'
 import { authAPI } from '../api/client.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
@@ -23,19 +24,23 @@ export default function Register() {
   const { showToast }       = useToast()
   const { t }               = useLanguage()
   const navigate            = useNavigate()
+  const [searchParams]      = useSearchParams()
 
   const [step,     setStep]     = useState(STEPS.PHONE)
-  const [mode,     setMode]     = useState(MODES.REGISTER)
+  const [mode,     setMode]     = useState(() =>
+    searchParams.get('mode') === MODES.LOGIN ? MODES.LOGIN : MODES.REGISTER
+  )
   const [role,     setRole]     = useState('worker')
   const [phone,    setPhone]    = useState('')
-  const [otp,      setOtp]      = useState(['','','',''])
+  const [otp,      setOtp]      = useState(['','','','','',''])
   const [loading,  setLoading]  = useState(false)
   const [error,    setError]    = useState('')
+  const [devOtp,   setDevOtp]   = useState('')
 
   // Form fields for details step
   const [form, setForm] = useState({
     name: '', category: '', location: '',
-    dailyRate: '', experience: '', bio: '', available: true,
+    dailyRate: '', experience: '', bio: '', available: true, latitude: undefined, longitude: undefined,
   })
 
   // Redirect already-logged-in users
@@ -50,7 +55,7 @@ export default function Register() {
   function switchMode(nextMode) {
     setMode(nextMode)
     setStep(STEPS.PHONE)
-    setOtp(['','','',''])
+    setOtp(['','','','','',''])
     setError('')
   }
 
@@ -66,8 +71,7 @@ export default function Register() {
     try {
       const res = await authAPI.sendOTP(fullPhone())
       showToast(t('sendOTP'))
-      // In dev mode backend returns the OTP — show it as a hint
-      if (res.dev_otp) showToast(`DEV MODE — OTP: ${res.dev_otp}`)
+      setDevOtp(res.dev_otp || '')
       setStep(STEPS.OTP)
     } catch (err) {
       setError(err.message)
@@ -80,7 +84,7 @@ export default function Register() {
   async function handleVerifyOTP(e) {
     e.preventDefault()
     const code = otp.join('')
-    if (code.length < 4) { setError('Enter all 4 digits'); return }
+    if (code.length < 6) { setError('Enter all 6 digits'); return }
     setError('')
     if (isLogin) {
       setLoading(true)
@@ -105,7 +109,7 @@ export default function Register() {
     const next = [...otp]
     next[idx] = val.slice(-1)
     setOtp(next)
-    if (val && idx < 3) document.getElementById(`otp-${idx+1}`)?.focus()
+    if (val && idx < 5) document.getElementById(`otp-${idx+1}`)?.focus()
     if (!val && idx > 0) document.getElementById(`otp-${idx-1}`)?.focus()
   }
 
@@ -134,6 +138,7 @@ export default function Register() {
           experience: parseInt(form.experience) || 0,
           bio:        form.bio,
           available:  form.available,
+          latitude: form.latitude ?? undefined, longitude: form.longitude ?? undefined,
         })
       } else {
         res = await authAPI.registerCustomer({
@@ -152,7 +157,7 @@ export default function Register() {
       // If OTP error, go back to OTP step
       if (err.message.toLowerCase().includes('otp')) {
         setStep(STEPS.OTP)
-        setOtp(['','','',''])
+        setOtp(['','','','','',''])
       }
       setError(err.message)
     } finally {
@@ -264,6 +269,12 @@ export default function Register() {
               ))}
             </div>
             {error && <p className="text-red-500 text-xs text-center mb-3">{error}</p>}
+            {devOtp && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-4 text-center">
+                <p className="text-xs font-semibold text-amber-800">Development mode: SMS is disabled.</p>
+                <p className="text-sm text-amber-900 mt-1">Use this OTP: <strong>{devOtp}</strong></p>
+              </div>
+            )}
             <button type="submit"
               className="btn-primary w-full py-3.5 text-base">
               {isLogin ? t('loginToDashboard') : `${t('verifyRegister')} →`}
@@ -294,6 +305,7 @@ export default function Register() {
           </p>
 
           <form onSubmit={handleRegister} className="flex flex-col gap-4">
+              {role === 'worker' && <LocationPicker value={form} onChange={coords => setForm(current => ({ ...current, ...coords }))} />}
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1.5">{t('fullName')} *</label>
               <input type="text" value={form.name} onChange={e => setForm({...form, name: e.target.value})}

@@ -1,0 +1,51 @@
+services:
+  api:
+    build:
+      context: ./mazdoor-backend
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      DATABASE_URL: postgresql://mazdoor:mazdoor@postgres:5432/mazdoor
+      DIRECT_URL: postgresql://mazdoor:mazdoor@postgres:5432/mazdoor
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: local-development-only-change-me
+      FRONTEND_URL: http://localhost:5173
+      OTP_LENGTH: 6
+      OTP_MAX_ATTEMPTS: 5
+      OTP_MODE: dummy
+      DUMMY_OTP: 123456
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    command: sh -c "npx prisma migrate deploy && npm start"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mazdoor
+      POSTGRES_PASSWORD: mazdoor
+      POSTGRES_DB: mazdoor
+    ports:
+      - "5432:5432"
+    volumes:
+      - mazdoor-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mazdoor -d mazdoor"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - mazdoor-redis:/data
+
+volumes:
+  mazdoor-postgres:
+  mazdoor-redis:

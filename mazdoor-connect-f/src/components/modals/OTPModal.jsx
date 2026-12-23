@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────
 //  OTPModal.jsx
-//  4-digit OTP verification modal.
+//  6-digit OTP verification modal.
 //  Props: { isOpen, onClose, onVerify }
 // ─────────────────────────────────────────────
 import { useRef } from 'react'
@@ -13,7 +13,7 @@ export default function OTPModal({ isOpen, onClose, onVerify }) {
   if (!isOpen) return null
 
   function handleInput(e, idx) {
-    if (e.target.value.length === 1 && idx < 3) {
+    if (e.target.value.length === 1 && idx < 5) {
       inputs.current[idx + 1].focus()
     }
   }
@@ -27,7 +27,7 @@ export default function OTPModal({ isOpen, onClose, onVerify }) {
         <p className="text-sm text-gray-500 mb-6">{t('enterOtpText')}</p>
 
         <div className="flex gap-3 justify-center mb-6">
-          {[0,1,2,3].map(i => (
+          {[0,1,2,3,4,5].map(i => (
             <input
               key={i}
               ref={el => inputs.current[i] = el}

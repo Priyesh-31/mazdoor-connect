@@ -29,7 +29,7 @@ export default function Navbar() {
   // All nav links including conditional ones
   const allLinks = [
     ...links,
-    ...(user ? [{ to: '/dashboard', label: 'Dashboard' }] : []),
+    ...(user ? [{ to: '/dashboard', label: 'Dashboard' }, { to: '/safety', label: 'Safety' }] : []),
   ]
 
   return (
@@ -45,7 +45,7 @@ export default function Navbar() {
               className={({ isActive }) =>
                 `text-sm font-medium transition-colors no-underline
                  ${isActive ? 'text-orange' : 'text-gray-500 hover:text-orange'}`}>
-              {t(link.label === 'Home' ? 'home' : link.label === 'Find Workers' ? 'findWorkers' : link.label === 'About' ? 'about' : 'dashboard')}
+              {link.label === 'Safety' ? 'Safety' : t(link.label === 'Home' ? 'home' : link.label === 'Find Workers' ? 'findWorkers' : link.label === 'About' ? 'about' : 'dashboard')}
             </NavLink>
           ))}
           <button onClick={toggleLanguage} className="btn-outline py-2 px-4 text-xs">
@@ -71,7 +71,7 @@ export default function Navbar() {
             </div>
           ) : (
             <>
-              <Link to="/register" className="btn-outline text-sm py-2 px-5">{t('login')}</Link>
+              <Link to="/register?mode=login" className="btn-outline text-sm py-2 px-5">{t('login')}</Link>
               <Link to="/register" className="btn-primary text-sm py-2 px-5">{t('joinFree')}</Link>
             </>
           )}
@@ -123,7 +123,7 @@ export default function Navbar() {
               <button onClick={handleLogout} className="btn-outline text-center">{t('logout')}</button>
             ) : (
               <>
-                <Link to="/register" onClick={() => setMenuOpen(false)} className="btn-outline text-center">{t('login')}</Link>
+                <Link to="/register?mode=login" onClick={() => setMenuOpen(false)} className="btn-outline text-center">{t('login')}</Link>
                 <Link to="/register" onClick={() => setMenuOpen(false)} className="btn-primary text-center">{t('joinFree')}</Link>
               </>
             )}

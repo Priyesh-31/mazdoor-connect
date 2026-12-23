@@ -1,11 +1,12 @@
 // src/pages/Workers.jsx — fetches real workers from backend API
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { workersAPI } from '../api/client.js'
+import { workersAPI, USE_BACKEND } from '../api/client.js'
 import { categories } from '../data/workers.js'
 import WorkerCard    from '../components/WorkerCard.jsx'
 import ContactModal  from '../components/ContactModal.jsx'
 import { useLanguage } from '../context/LanguageContext.jsx'
+import VoiceSearchButton from '../components/VoiceSearchButton.jsx'
 
 export default function Workers() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -21,13 +22,27 @@ export default function Workers() {
   const [availability, setAvailability] = useState('')
   const [rateFilter,   setRateFilter]   = useState('')
 
+  const [geo, setGeo] = useState(null)
+  const [radius, setRadius] = useState(10)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const requestId = useRef(0)
+
+  function locate() {
+    if (!navigator.geolocation) { setError('Location is not supported by this browser.'); return }
+    navigator.geolocation.getCurrentPosition(position => { setGeo({ lat: position.coords.latitude, lng: position.coords.longitude }); setError('') }, () => setError('Location access failed. Allow location or search by town instead.'), { timeout: 10000 })
+  }
+
   const activeCategory = searchParams.get('category') || ''
 
-  const fetchWorkers = useCallback(async () => {
-    setLoading(true)
+  const fetchWorkers = useCallback(async (cursor = null) => {
+    const id = ++requestId.current
+    if (cursor) setLoadingMore(true)
+    else setLoading(true)
     setError('')
     try {
       const filters = {
+        ...(cursor && { cursor }),
+        ...(geo && { ...geo, radiusKm: radius }),
         ...(activeCategory  && { category:  activeCategory }),
         ...(search          && { search }),
         ...(availability === 'available' && { available: true }),
@@ -37,19 +52,21 @@ export default function Workers() {
         ...(rateFilter === 'high' && { minRate: 601 }),
       }
       const res = await workersAPI.getAll(filters)
-      setWorkers(res.workers)
+      if (id !== requestId.current) return
+      setWorkers(current => cursor ? [...current, ...res.workers.filter(worker => !current.some(existing => existing.id === worker.id))] : res.workers)
       setPagination(res.pagination)
     } catch (err) {
-      setError(err.message)
+      if (id === requestId.current) setError(err.message)
     } finally {
-      setLoading(false)
+      if (id === requestId.current) { setLoading(false); setLoadingMore(false) }
     }
-  }, [activeCategory, search, availability, rateFilter])
+  }, [activeCategory, search, availability, rateFilter, geo, radius])
 
   useEffect(() => {
     // Debounce: wait 400ms after typing stops before fetching
-    const timer = setTimeout(fetchWorkers, 400)
-    return () => clearTimeout(timer)
+    requestId.current += 1
+    const timer = setTimeout(() => fetchWorkers(), 400)
+    return () => { clearTimeout(timer); requestId.current += 1 }
   }, [fetchWorkers])
 
   function setCategory(cat) {
@@ -92,9 +109,12 @@ export default function Workers() {
 
       {/* Search & filter bar */}
       <div className="bg-white rounded-2xl border border-gray-100 p-4 flex gap-3 flex-wrap shadow-sm mb-6">
-        <input type="text" placeholder={`🔍 ${t('searchPlaceholder')}`}
-          value={search} onChange={e => setSearch(e.target.value)}
-          className="flex-1 min-w-36 px-3.5 py-2.5 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-900 outline-none focus:border-orange" />
+        <div className="flex flex-1 min-w-52 gap-2">
+          <input type="text" placeholder={`🔍 ${t('searchPlaceholder')}`}
+            value={search} onChange={e => setSearch(e.target.value)}
+            className="flex-1 px-3.5 py-2.5 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-900 outline-none focus:border-orange" />
+          <VoiceSearchButton onResult={setSearch} />
+        </div>
         <select value={availability} onChange={e => setAvailability(e.target.value)}
           className="flex-1 min-w-36 px-3.5 py-2.5 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-900 outline-none focus:border-orange">
           <option value="">{t('anyAvailability')}</option>
@@ -110,9 +130,15 @@ export default function Workers() {
         </select>
       </div>
 
+      {USE_BACKEND && <div className="flex flex-wrap items-center gap-3 mb-5">
+        <button onClick={locate} className="btn-outline">Use my location</button>
+        <label>Within <select aria-label="Search radius" value={radius} onChange={e => setRadius(Number(e.target.value))}>{[5,10,25,50].map(km => <option key={km} value={km}>{km} km</option>)}</select></label>
+        {geo && <button onClick={() => setGeo(null)} className="btn-outline">Clear nearby filter</button>}
+        {geo && <span className="text-sm text-gray-600">Nearby workers ranked by rating, availability and distance</span>}
+      </div>}
       {/* Loading skeleton */}
       {loading && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {[...Array(8)].map((_, i) => (
             <div key={i} className="bg-white rounded-2xl border border-gray-100 p-5 animate-pulse">
               <div className="flex gap-3 mb-4">
@@ -134,7 +160,7 @@ export default function Workers() {
       {error && !loading && (
         <div className="text-center py-12">
           <p className="text-red-500 mb-4">{error}</p>
-          <button onClick={fetchWorkers} className="btn-primary">Try Again</button>
+          <button onClick={() => fetchWorkers()} className="btn-primary">Try Again</button>
         </div>
       )}
 
@@ -144,8 +170,9 @@ export default function Workers() {
           <p className="text-sm text-gray-400 mb-4">
             {pagination.total ?? workers.length} {t('workersFound')}
           </p>
+          {pagination.hasMore && <button disabled={loadingMore} onClick={() => fetchWorkers(pagination.nextCursor)} className="btn-primary mb-4">{loadingMore ? 'Loading...' : 'Load more workers'}</button>}
           {workers.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {workers.map(worker => (
                 <WorkerCard key={worker.id} worker={worker} onContact={setContactWorker} />
               ))}

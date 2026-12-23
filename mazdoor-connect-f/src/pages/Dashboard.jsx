@@ -1,8 +1,13 @@
+import { io } from 'socket.io-client'
+import { BASE_URL, USE_BACKEND } from '../api/client.js'
+import JobChat from '../components/JobChat.jsx'
+import SafetyActions from '../components/SafetyActions.jsx'
+import LocationPicker from '../components/LocationPicker.jsx'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
-import { jobsAPI, workersAPI } from '../api/client.js'
+import { jobsAPI, notificationsAPI, workersAPI } from '../api/client.js'
 import { useLanguage } from '../context/LanguageContext.jsx'
 
 const statusStyle = {
@@ -34,12 +39,15 @@ export default function Dashboard() {
   const tabs = isWorker ? workerTabs : customerTabs
 
   const [jobs, setJobs] = useState([])
+  const [notifications, setNotifications] = useState([])
+  const [notificationsError, setNotificationsError] = useState('')
   const [loading, setLoading] = useState(true)
   const [available, setAvailable] = useState(user?.workerProfile?.available ?? true)
   const [activeTab, setActiveTab] = useState('Overview')
   const [editing, setEditing] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
   const [profileForm, setProfileForm] = useState(() => ({
+    latitude: user?.workerProfile?.latitude, longitude: user?.workerProfile?.longitude,
     category: user?.workerProfile?.category || '',
     location: user?.workerProfile?.location || '',
     dailyRate: user?.workerProfile?.dailyRate || '',
@@ -55,8 +63,27 @@ export default function Dashboard() {
       .then(res => mounted && setJobs(res.jobs || []))
       .catch(err => mounted && showToast(`Could not load jobs: ${err.message}`))
       .finally(() => mounted && setLoading(false))
+    notificationsAPI.getAll()
+      .then(res => mounted && setNotifications(res.notifications || []))
+      .catch(err => mounted && setNotificationsError(err.message))
     return () => { mounted = false }
   }, [showToast])
+
+  useEffect(() => {
+    if (!USE_BACKEND) return
+    const socket = io(new URL(BASE_URL).origin, { auth: { token: localStorage.getItem('mc_token') } })
+    let active = true
+    async function refresh() {
+      try {
+        const [n, j] = await Promise.all([notificationsAPI.getAll(), jobsAPI.getMy()])
+        if (active) { setNotifications(n.notifications); setJobs(j.jobs); setNotificationsError('') }
+      } catch (error) { if (active) setNotificationsError(error.message) }
+    }
+    socket.on('connect', refresh)
+    socket.on('notifications:changed', refresh)
+    socket.on('connect_error', () => { if (active) setNotificationsError('Live updates unavailable. Reload to refresh notifications.') })
+    return () => { active = false; socket.disconnect() }
+  }, [])
 
   const completedJobs = useMemo(() => jobs.filter(job => job.status === 'COMPLETED'), [jobs])
   const pendingJobs = useMemo(() => jobs.filter(job => job.status === 'PENDING'), [jobs])
@@ -67,7 +94,7 @@ export default function Dashboard() {
 
   async function toggleAvailability() {
     try {
-      const res = await workersAPI.toggleAvailability()
+      const res = await workersAPI.toggleAvailability(!available)
       setAvailable(res.available)
       showToast(res.message)
     } catch (err) {
@@ -123,6 +150,63 @@ export default function Dashboard() {
     }
   }
 
+  async function markNotificationRead(id) {
+    try {
+      const response = await notificationsAPI.markRead(id)
+      setNotifications(current => current.map(notification =>
+        notification.id === id ? response.notification : notification
+      ))
+    } catch (err) {
+      showToast(`Could not update notification: ${err.message}`)
+    }
+  }
+
+  async function markAllNotificationsRead() {
+    try {
+      await notificationsAPI.markAllRead()
+      const readAt = new Date().toISOString()
+      setNotifications(current => current.map(notification => ({ ...notification, readAt })))
+    } catch (err) {
+      showToast(`Could not update notifications: ${err.message}`)
+    }
+  }
+
+  function renderNotifications() {
+    return (
+      <section className="bg-white/90 rounded-2xl border border-black/5 p-5 shadow-sm">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h2 className="font-sora font-bold text-base text-gray-900">Notifications</h2>
+          {notifications.some(notification => !notification.readAt) && (
+            <button onClick={markAllNotificationsRead} className="text-xs text-orange font-semibold bg-transparent border-none cursor-pointer">
+              Mark all read
+            </button>
+          )}
+        </div>
+        {notificationsError ? (
+          <p className="text-sm text-red-500">{notificationsError}</p>
+        ) : notifications.length ? (
+          <div className="space-y-2">
+            {notifications.slice(0, 5).map(notification => (
+              <button
+                key={notification.id}
+                onClick={() => !notification.readAt && markNotificationRead(notification.id)}
+                className={`w-full text-left rounded-xl px-3 py-2 border ${notification.readAt ? 'border-gray-100 bg-gray-50' : 'border-orange/20 bg-orange-light'}`}
+              >
+                <p className="text-sm font-semibold text-gray-900">{notification.type.replaceAll('_', ' ')}</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  {new Date(notification.createdAt).toLocaleString()}
+                  {!notification.readAt && ' · Click to mark read'}
+                </p>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500">No notifications yet.</p>
+        )}
+      </section>
+    )
+  }
+
   function handleLogout() {
     logout()
     showToast(t('loggedOut'))
@@ -141,6 +225,7 @@ export default function Dashboard() {
             {job.agreedRate ? ` · ₹${job.agreedRate}/day` : ''}
           </p>
         </div>
+        <SafetyActions userId={isWorker ? job.customerId : job.worker.userId} />
         <div className="flex items-center gap-2 flex-wrap">
           <span className={`text-xs font-bold px-3 py-1 rounded-full ${style.cls}`}>{style.label}</span>
           {isWorker && job.status === 'PENDING' && (
@@ -210,6 +295,7 @@ export default function Dashboard() {
           <label className="text-xs font-semibold text-gray-700">Experience<input required type="number" min="0" value={profileForm.experience} onChange={event => setProfileForm({ ...profileForm, experience: event.target.value })} className="dashboard-input" /></label>
         </div>
         <label className="block text-xs font-semibold text-gray-700 mt-3">Bio<textarea rows="3" value={profileForm.bio} onChange={event => setProfileForm({ ...profileForm, bio: event.target.value })} className="dashboard-input resize-none" /></label>
+        <LocationPicker value={profileForm} onChange={coords => setProfileForm(current => ({ ...current, ...coords }))} />
         <button disabled={savingProfile} className="btn-primary mt-4 text-sm disabled:opacity-60">{savingProfile ? 'Saving...' : 'Save profile'}</button>
       </form>
     )
@@ -238,6 +324,7 @@ export default function Dashboard() {
           </div>
 
           {activeTab === 'Overview' && <div className="space-y-5">
+            {renderNotifications()}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {isWorker ? <><Metric label="Total earned" value={`₹${totalEarnings.toLocaleString('en-IN')}`} tone="text-orange" /><Metric label="Jobs completed" value={completedJobs.length} /><Metric label="Rating" value={user?.workerProfile?.ratingAvg ? `${user.workerProfile.ratingAvg} ⭐` : 'New'} /><Metric label="Pending requests" value={pendingJobs.length} /></> : <><Metric label="Jobs posted" value={jobs.length} /><Metric label="Completed" value={completedJobs.length} /><Metric label="In progress" value={inProgressJobs.length} /><Metric label="Pending" value={pendingJobs.length} /></>}
             </div>
@@ -245,6 +332,7 @@ export default function Dashboard() {
             {!isWorker && <div className="bg-green-50/90 border border-green-100 rounded-2xl p-5 flex items-center justify-between gap-4 flex-wrap"><div><h2 className="font-sora font-bold text-gray-900">Need help with a job?</h2><p className="text-sm text-gray-600 mt-1">Browse skilled workers and send a direct request.</p></div><button onClick={() => navigate('/workers')} className="btn-green text-sm">Find workers →</button></div>}
             {renderProfile()}
           </div>}
+          <JobChat jobs={jobs} />
           {activeTab === 'My Jobs' && renderJobs('All job requests', jobs)}
           {activeTab === 'Earnings' && <div className="space-y-5"><div className="bg-orange-50/90 rounded-2xl p-6"><p className="text-sm text-orange-800">Your completed work has earned</p><p className="font-sora font-extrabold text-4xl text-orange mt-1">₹{totalEarnings.toLocaleString('en-IN')}</p><p className="text-sm text-orange-800 mt-2">{completedJobs.length} completed job{completedJobs.length === 1 ? '' : 's'}</p></div>{renderJobs('Completed jobs', completedJobs)}</div>}
           {activeTab === 'Reviews' && <div className="space-y-5"><div className="bg-white/90 rounded-2xl border border-black/5 p-6"><p className="text-sm text-gray-500">Your current rating</p><p className="font-sora font-extrabold text-4xl text-gray-900 mt-1">{user?.workerProfile?.ratingAvg || 'New'} {user?.workerProfile?.ratingAvg ? '⭐' : ''}</p><p className="text-sm text-gray-500 mt-2">{user?.workerProfile?.reviewCount || 0} customer reviews</p></div>{renderJobs('Jobs that can earn reviews', completedJobs)}</div>}

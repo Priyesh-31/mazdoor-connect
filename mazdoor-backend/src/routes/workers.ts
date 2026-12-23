@@ -1,3 +1,4 @@
+import { asyncRoute } from '../http.js'
 // src/routes/workers.js
 import { Router } from 'express'
 import {
@@ -8,11 +9,11 @@ import { authenticate, workerOnly } from '../middleware/auth.js'
 const router = Router()
 
 // Public — anyone can browse workers
-router.get('/',    getWorkers)
-router.get('/:id', getWorkerById)
+router.get('/', asyncRoute(getWorkers))
+router.get('/:id', asyncRoute(getWorkerById))
 
 // Protected — only logged-in workers
-router.patch('/profile',      authenticate, workerOnly, updateProfile)
-router.patch('/availability', authenticate, workerOnly, toggleAvailability)
+router.patch('/profile',      asyncRoute(authenticate), workerOnly, asyncRoute(updateProfile))
+router.patch('/availability', asyncRoute(authenticate), workerOnly, asyncRoute(toggleAvailability))
 
 export default router
